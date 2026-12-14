@@ -1,4 +1,10 @@
+<p align="center"><img src="docs/icon.svg" width="112" alt="machin-ocean icon: layered waves"></p>
+
 # machin-ocean
+
+**[Website](https://javimosch.github.io/machin-ocean/)** · [awesome-machin](https://github.com/javimosch/awesome-machin)
+
+![open sea rendered by machin-ocean](docs/img/hero.jpg)
 
 A real-time FFT ocean as a native Linux binary, written in [machin](https://github.com/javimosch/machin) (MFL).
 

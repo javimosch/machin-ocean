@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>machin-ocean: a native FFT ocean, in machin</title>
+<meta name="description" content="A real-time FFT ocean as a native Linux binary. An unofficial port of directed-ocean by Directed Games to machin (MFL). A spike: open water only.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website"><meta property="og:title" content="machin-ocean">
+<meta property="og:description" content="A native port of directed-ocean, written in machin. A spike: open water only.">
+<meta property="og:url" content="https://javimosch.github.io/machin-ocean/"><meta property="og:image" content="https://javimosch.github.io/machin-ocean/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{--bg:#06161b;--card:#0c252c;--line:#1c434b;--fg:#e8f4f2;--dim:#9fc0bd;--accent:#67d0c4;--warn:#f0b35a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 system-ui,sans-serif}
+a{color:var(--accent)}main{max-width:980px;margin:auto;padding:0 20px 60px}
+nav{display:flex;gap:18px;padding:18px 0;align-items:center;flex-wrap:wrap}nav b{margin-right:auto;display:flex;gap:10px;align-items:center}
+h1{font-size:clamp(30px,6vw,50px);line-height:1.15;margin:.3em 0}h2{margin-top:2.2em}
+img{max-width:100%;height:auto;border-radius:14px;display:block}nav img{border-radius:0}
+.btn{display:inline-block;padding:11px 20px;border-radius:9px;background:var(--accent);color:#04181a;font-weight:600;text-decoration:none;margin:0 8px 18px 0}
+.btn.alt{background:none;border:1px solid var(--line);color:var(--fg)}
+.warn{border:1px solid var(--warn);border-radius:12px;padding:14px 18px;margin-top:24px}.warn b{color:var(--warn)}
+.cards,.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}.card h3{margin:0 0 6px;font-size:18px}.card p{margin:0;color:var(--dim)}
+figure{margin:0}figcaption{color:var(--dim);font-size:15px;margin-top:6px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto;font-size:14px}
+footer{color:var(--dim);border-top:1px solid var(--line);margin-top:50px;padding-top:18px;font-size:15px}
+</style></head><body><main>
+<nav><b><img src="icon.svg" width="30" height="30" alt="">machin-ocean</b><a href="#how">How</a><a href="#run">Run</a><a href="https://github.com/javimosch/machin-ocean">GitHub</a></nav>
+<h1>An FFT ocean in a native binary</h1>
+<p>An unofficial port of <a href="https://github.com/directed-games/directed-ocean">directed-ocean</a> by Directed Games to
+<a href="https://github.com/javimosch/machin">machin</a> (MFL). Set the wind, orbit the sea.</p>
+<a class="btn" href="https://github.com/javimosch/machin-ocean">Source on GitHub</a><a class="btn alt" href="https://directedgames.com/packages/directed-ocean/">Try the original</a>
+<img src="img/hero.jpg" width="1280" height="720" alt="Open sea with foam patches, rendered by machin-ocean">
+<div class="warn"><b>A spike.</b> Open water only: the original's buoy, barge, spray, island and WebGPU path are not ported.
+Tested only on Linux x86-64 with Intel graphics.</div>
+<h2>Wind</h2>
+<div class="pair"><figure><img src="img/calm.jpg" width="640" height="360" alt="Light wind sea"><figcaption>4 m/s</figcaption></figure>
+<figure><img src="img/storm.jpg" width="640" height="360" alt="Strong wind sea with foam"><figcaption>23 m/s</figcaption></figure></div>
+<h2 id="how">How it works</h2>
+<div class="cards">
+<div class="card"><h3>Three wave cascades</h3><p>Patches of 384, 72 and 13.5 m, each turned into a surface by an inverse FFT on the GPU.</p></div>
+<div class="card"><h3>Upstream's shaders</h3><p>The water shaders are cut from upstream's WebGL2 code and run unchanged on desktop OpenGL.</p></div>
+<div class="card"><h3>Checked numbers</h3><p>The wave spectrum and foam texture, rewritten in MFL, match upstream's JavaScript in tests. Differences under 0.1 µm, from rounding, count as zero.</p></div>
+</div>
+<h2 id="run">Run it</h2>
+<p>You need <a href="https://github.com/javimosch/machin">machin</a>, a C compiler, OpenGL 3.3 and the OpenGL and X11
+development headers. The build downloads raylib 5.0. There are no prebuilt binaries.</p>
+<pre>git clone https://github.com/javimosch/machin-ocean
+cd machin-ocean
+./build.sh
+./machin-ocean                             # drag, wheel; arrows: wind; F: foam
+./machin-ocean --wind 20 --shot sea.png    # render one image and exit</pre>
+<footer>Ported from <a href="https://github.com/directed-games/directed-ocean">directed-ocean</a>, © Directed Games and contributors, MIT licence.
+This port is MIT too and is not affiliated with the original authors.
+See also <a href="https://github.com/javimosch/worldsmith-machin">worldsmith-machin</a> and <a href="https://github.com/javimosch/awesome-machin">awesome-machin</a>.</footer>
+</main></body></html>
