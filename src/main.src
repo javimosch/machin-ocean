@@ -1,0 +1,195 @@
+extern "raylib" { header "raylib.h" link "raylib" link "GL" link "m" link "pthread" link "dl" link "rt" link "X11" cstruct Image {} cstruct Color { r u8 g u8 b u8 a u8 } fn SetConfigFlags(i32) fn SetTraceLogLevel(i32) fn InitWindow(i32, i32, string) fn DrawText(string, i32, i32, i32, Color) fn IsWindowReady() bool fn CloseWindow() fn SetTargetFPS(i32) fn WindowShouldClose() bool fn BeginDrawing() fn EndDrawing() fn GetRenderWidth() i32 fn GetRenderHeight() i32 fn GetFrameTime() f32 fn GetFPS() i32 fn IsKeyPressed(i32) bool fn IsKeyDown(i32) bool fn IsMouseButtonDown(i32) bool fn GetMouseX() i32 fn GetMouseY() i32 fn GetMouseWheelMove() f32 fn LoadImageFromScreen() Image fn ExportImage(Image, string) bool fn UnloadImage(Image) }
+
+extern "ocean" { header "ocean_gl.h" fn oc_init(string, string, string, string, string, string, ptr, i32, ptr, i32, ptr, i32) fn oc_sea_state(ptr, i32) fn oc_step(f64, f64, f64, f64) fn oc_draw(i32, i32, f64, f64, f64, f64, f64, f64, i32) fn oc_error() i32 fn oc_renderer() string }
+
+type Opts struct { shot string  width int  height int  wind float  heading float  wavelength float  automatic bool  fetch float  time float  scale float  bearing float  tilt float  foam int  shaders string }
+
+func die(msg) {
+	println(msg)
+	exit(1)
+}
+
+func shader(dir, name) (s) {
+	s = read_file(dir + "/" + name)
+	if s == "" { die("missing shader " + dir + "/" + name + " (run from the repo root or set OCEAN_SHADERS)") }
+}
+
+// upstream meshes.js grid(): 321x321, denser near the camera, stretched toward the horizon
+func init_gpu(dir) {
+	side := 321
+	vertices := alloc(side * side * 12)
+	indices := alloc((side - 1) * (side - 1) * 24)
+	k := 0
+	z := 0
+	while z < side {
+		v := float(z) / float(side - 1)
+		depth := 30.0 - 360.0 * pow(v, 1.7)
+		width := 105.0 + 240.0 * v * v
+		x := 0
+		while x < side {
+			d := z * side + x
+			poke_f32(vertices, d * 12, (2.0 * float(x) / float(side - 1) - 1.0) * width)
+			poke_f32(vertices, d * 12 + 4, 0.0)
+			poke_f32(vertices, d * 12 + 8, depth)
+			if x > 0 && z > 0 {
+				poke_i32(indices, k, d - side - 1)
+				poke_i32(indices, k + 4, d - side)
+				poke_i32(indices, k + 8, d)
+				poke_i32(indices, k + 12, d - side - 1)
+				poke_i32(indices, k + 16, d)
+				poke_i32(indices, k + 20, d - 1)
+				k = k + 24
+			}
+			x = x + 1
+		}
+		z = z + 1
+	}
+	foam := foam_texture(256)
+	oc_init(shader(dir, "fullscreen.vs"), shader(dir, "evolve.fs"), shader(dir, "fft.fs"), shader(dir, "surface.fs"), shader(dir, "water.vs"), shader(dir, "water.fs"), foam, 256, vertices, side * side, indices, k / 4)
+	free(foam)
+	free(vertices)
+	free(indices)
+}
+
+func set_sea(g, o, initialize) (peak) {
+	pairs, peak := spectrum(g, o.wind, o.heading, o.fetch, o.wavelength, o.automatic)
+	oc_sea_state(pairs, initialize)
+	free(pairs)
+}
+
+func num_arg(a, i) (x) {
+	if i >= len(a) { die("missing value for " + a[i - 1]) }
+	x = parse_float(a[i])
+}
+
+func usage() {
+	println("machin-ocean [--wind M/S] [--heading DEG] [--wavelength M | --fetch KM] [--distance SCALE] [--bearing DEG] [--tilt DEG] [--size WxH] [--no-foam] [--shot FILE [--time S]]")
+	exit(0)
+}
+
+func parse_args() (o) {
+	o = Opts{"", 1280, 720, 13.0, 45.0, 38.0, false, 35.0, 8.0, 1.0, 0.0, atan(16.0 / 23.0) * 180.0 / PI, 1, env("OCEAN_SHADERS")}
+	if o.shaders == "" { o.shaders = "src/shaders" }
+	a := args()
+	i := 0
+	while i < len(a) {
+		k := a[i]
+		if k == "--help" { usage() }
+		if k == "--no-foam" {
+			o.foam = 0
+		} else if has_prefix(k, "--") {
+			i = i + 1
+			if i >= len(a) { die("missing value for " + k) }
+			if k == "--shot" { o.shot = a[i] }
+			if k == "--size" {
+				wh := split(a[i], "x")
+				if len(wh) != 2 { die("--size wants WxH") }
+				o.width = parse_int(wh[0])
+				o.height = parse_int(wh[1])
+			}
+			if k == "--wind" { o.wind = num_arg(a, i) }
+			if k == "--heading" { o.heading = num_arg(a, i) }
+			if k == "--wavelength" { o.wavelength = num_arg(a, i) }
+			if k == "--fetch" {
+				o.fetch = num_arg(a, i)
+				o.automatic = true
+			}
+			if k == "--time" { o.time = num_arg(a, i) }
+			if k == "--distance" { o.scale = num_arg(a, i) }
+			if k == "--bearing" { o.bearing = num_arg(a, i) }
+			if k == "--tilt" { o.tilt = num_arg(a, i) }
+		}
+		i = i + 1
+	}
+}
+
+func clampf(x, lo, hi) (r) {
+	r = x
+	if r < lo { r = lo }
+	if r > hi { r = hi }
+}
+
+func main() {
+	o := parse_args()
+	SetTraceLogLevel(4)
+	// 4 = resizable, 32 = 4x MSAA, 128 = hidden
+	flags := 36
+	if o.shot != "" { flags = 160 }
+	SetConfigFlags(flags)
+	InitWindow(o.width, o.height, "machin-ocean")
+	if !IsWindowReady() { die("no window (is DISPLAY set?)") }
+	println("GPU: " + oc_renderer())
+	init_gpu(o.shaders)
+	g := gaussians()
+	peak := set_sea(g, o, 1)
+	rad := PI / 180.0
+	if o.shot != "" {
+		// fixed steps, so a shot depends only on the arguments
+		steps := int(o.time * 60.0)
+		t := 0.0
+		i := 0
+		while i < steps {
+			t = t + 1.0 / 60.0
+			oc_step(t, 1.0 / 60.0, sin(o.heading * rad), -cos(o.heading * rad))
+			i = i + 1
+		}
+		BeginDrawing()
+		oc_draw(GetRenderWidth(), GetRenderHeight(), t, sin(o.heading * rad), -cos(o.heading * rad), o.scale, o.bearing * rad, o.tilt * rad, o.foam)
+		img := LoadImageFromScreen()
+		ok := ExportImage(img, o.shot)
+		UnloadImage(img)
+		EndDrawing()
+		e := oc_error()
+		CloseWindow()
+		if e != 0 { die("GL error " + str(e)) }
+		if !ok { die("could not write " + o.shot) }
+		println("wrote " + o.shot)
+		return
+	}
+	SetTargetFPS(60)
+	t := 0.0
+	mx := GetMouseX()
+	my := GetMouseY()
+	while !WindowShouldClose() {
+		dt := float(GetFrameTime())
+		if dt > 0.08 { dt = 0.08 }
+		t = t + dt
+		nx := GetMouseX()
+		ny := GetMouseY()
+		if IsMouseButtonDown(0) {
+			o.bearing = o.bearing - float(nx - mx) * 0.3
+			o.tilt = clampf(o.tilt + float(ny - my) * 0.2, 27.0, 82.0)
+		}
+		mx = nx
+		my = ny
+		o.scale = clampf(o.scale * pow(0.88, float(GetMouseWheelMove())), 0.2, 8.0)
+		// up/down wind, left/right direction, F foam
+		changed := false
+		if IsKeyPressed(265) && o.wind < 25.0 {
+			o.wind = clampf(o.wind + 1.0, 0.0, 25.0)
+			changed = true
+		}
+		if IsKeyPressed(264) && o.wind > 0.0 {
+			o.wind = clampf(o.wind - 1.0, 0.0, 25.0)
+			changed = true
+		}
+		if IsKeyPressed(262) {
+			o.heading = o.heading + 15.0
+			changed = true
+		}
+		if IsKeyPressed(263) {
+			o.heading = o.heading - 15.0
+			changed = true
+		}
+		if IsKeyPressed(70) { o.foam = 1 - o.foam }
+		if changed { arena { set_sea(g, o, 0) } }
+		wx := sin(o.heading * rad)
+		wz := -cos(o.heading * rad)
+		oc_step(t, dt, wx, wz)
+		BeginDrawing()
+		oc_draw(GetRenderWidth(), GetRenderHeight(), t, wx, wz, o.scale, o.bearing * rad, o.tilt * rad, o.foam)
+		DrawText("wind " + str(int(o.wind)) + " m/s  drag, wheel, arrows, F   " + str(GetFPS()) + " fps", 12, 12, 20, Color{220, 235, 232, 255})
+		EndDrawing()
+	}
+	CloseWindow()
+}

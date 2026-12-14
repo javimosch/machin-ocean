@@ -1,0 +1,26 @@
+// Dumps the MFL spectrum pairs and foam bytes; test.sh compares them with tools/ref.js.
+func dump(g, speed, heading, fetch, wavelength, automatic) {
+	pairs, peak := spectrum(g, speed, heading, fetch, wavelength, automatic)
+	i := 0
+	while i < SIZE * SIZE * BANDS * 4 {
+		println(json(peek_f32(pairs, i * 4)))
+		i = i + 1
+	}
+	println("peak " + json(peak))
+	free(pairs)
+}
+
+func main() {
+	g := gaussians()
+	dump(g, 13.0, 45.0, 35.0, 38.0, false)
+	dump(g, 0.0, 0.0, 35.0, 38.0, false)
+	dump(g, 3.0, 200.0, 5.0, 1.0, false)
+	dump(g, 25.0, 315.0, 150.0, 200.0, false)
+	dump(g, 18.0, 90.0, 80.0, 38.0, true)
+	data := foam_texture(256)
+	i := 0
+	while i < 256 * 256 * 4 {
+		println(str(peek_u8(data, i)))
+		i = i + 1
+	}
+}

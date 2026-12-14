@@ -1,0 +1,5 @@
+vendor/
+build/
+machin-ocean
+*.png
+!docs/*.png
