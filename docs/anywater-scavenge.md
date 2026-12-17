@@ -1,57 +1,70 @@
 # AnyWater scavenging report
 
-Issue: #1. Source studied: [apekshik/anywater](https://github.com/apekshik/anywater), default branch, read through the GitHub API on 2026-12-17 (the issue pins commit `1cee9b0`; this report cites files by path, not by commit).
+Tracking issue: #1
 
-This is a clean-room study. We read the README, the design notes (`dive/README.md`, `REFERENCES.md`, `BUILD.md`, `interactions/README.md`, `NOTICES.md`), the names of data keys and the file layout. We did not copy code, shaders, assets, recorded data or film frames, and no implementation here is derived from theirs. Every "spike" below is written from the public physics and our own `src/` code.
+Source studied: [apekshik/anywater](https://github.com/apekshik/anywater) at commit `1cee9b08e3442ab40cca994e403ec5f08f35542e` (default branch, checked 2026-12-17).
+
+This is a clean-room study. The files were read to understand their design. No code, shader, asset, recorded data or wording was copied into this report or into the repository. Every idea below is restated in our own terms, and every "smallest spike" is meant to be written from scratch.
 
 ## 1. Scavenging report
 
-AnyWater is "one ocean, three renderers": the same wave study and an orca shot rendered in Three.js, Blender and Unreal Engine. Its useful ideas for us are design ideas, not code:
+AnyWater is a set of wave studies that render one shared ocean in Three.js, Blender and Unreal Engine. Its parts relevant to us are:
 
-- **Buoyant camera.** The camera rides a virtual hull. A set of height probes drives heave, pitch and roll, with no visible boat. The live browser version uses 9 probes; the filmed shot uses 91. Their `interactions/` prototype integrates hull heave and pitch with a simple, stated model (175 column sections, five semi-implicit steps per update).
-- **Named sea-state profiles.** `profiles.json` holds three named presets (Harbor, Windsea, Squall), each with the same seven keys. Switching a profile changes the whole look in one step.
-- **Cascades and a fallback.** The live ocean runs a four-cascade FFT with an analytic fallback. In the film, the far field transitions to 35 analytic waves. We run three cascades (384 m, 72 m, 13.5 m).
-- **Surface crossing and dive.** `Dive.html` follows a 12-second descent through the moving surface and looks up at the refracted sky. Its notes use Snell's law and total internal reflection. For water with refractive index 1.333, the sky seen from below fills a cone of about 97° (critical angle about 48.6° from vertical). Caustics are approximated by projecting rays onto a plane below the surface, and absorption is applied per colour channel.
-- **Verification.** Their checks are concrete and numeric: a surface transfer check (`verification/surface.json`, reporting max and RMS height error, and a same-foam and same-camera flag), a camera projection check (`verification/camera.json`, reporting max and mean projection error in pixels), reference crops for visual regression, and a motion check on rendered frames.
-- **Whitecaps and spray.** Foam is a persistent history channel. Spray is launched only from incoming elevated water: neighbouring launches form sheets until they separate, droplets have gravity, drag and random spread, and returning droplets seed decaying foam. The coupling is one-way (the surface drives spray; spray does not feed back).
+- **Sea-state presets.** A small JSON file defines three named states (Harbor, Windsea, Squall). Each state is a set of scalar multipliers (swell, chop, foam, spray, ripples and so on) applied to one shared wave model. The presets are a tuning surface, not separate simulations.
+- **Four-cascade wave model with an analytic fallback.** The live ocean runs a GPU spectral simulation in four cascades, one per wavelength band. The fine band contributes only slopes. Beyond a distance threshold the far field switches to a fixed set of about 35 analytic waves, so the sea looks continuous at range.
+- **Buoyant camera.** The camera does not float on a single height sample. The shot uses a hull-like rig: a set of sample points across the hull reads the surface height, and a small generalised-coordinate model (heave, pitch, roll) with damping integrates the resulting buoyancy force. The live browser camera uses a smaller probe set. A separate 2D interaction prototype does the same thing for a workboat, with one-way coupling from the surface to the hull.
+- **Surface crossing and dive.** The camera's depth is computed against the displaced surface (not the mean level). The shot has one defined crossing point, and the depth track is logged per frame and checked for a single sign change. Underwater, the view uses refraction-based sky windows and a projected light field. The dive is a deliberate cut between two simulations, not a seamless transition.
+- **Verification.** The project does not rely on eyeballing alone. It has:
+  - a height-transfer check that compares sampled surface heights between renderers (reported max error about 1.4 cm, RMS about 1 cm);
+  - a camera check that projects known points and compares them with logged projections (max error about 0.001 px over 40,917 samples);
+  - fixed reference crops of the surface, scored with structure-based metrics (blurred-layout correlation, local contrast, detail ratio, and a "foam relief" ratio on bright ridges) instead of pixel-identical comparison;
+  - a rule that a camera or sea-state change needs a control render beside the new one before review.
+- **Whitecap and spray.** Breaking crests are detected from local height and horizontal velocity. A breaker "power" term gates how many droplets are launched. Droplets move ballistically with per-droplet drag and gravity. A fraction of droplets that land on the surface leave short-lived foam trails. Bubble packets sit beneath the crest and rise on their own timescales.
 
-Our starting point, from `src/`: `spectrum.src` is a deep-water JONSWAP spectrum with Mitsuyasu spreading and three cascades, with `spectrum(speed, heading, fetch_km, wavelength, automatic)` as its entry point. `foam.src` already provides persistent foam. `main.src` already has wind up/down and heading keys, and `F` toggles foam. We have no camera buoyancy, no underwater view, no spray and no sea-state presets.
+Our starting point is [machin-ocean](../README.md): a native open-water FFT ocean with three wave cascades (384 m, 72 m, 13.5 m), persistent foam and an orbit camera. Its CLI already takes `--wind`, `--fetch`, `--wavelength`, `--heading` and `--shot`. It has no buoy, barge, spray, island or sea-state presets.
 
 ## 2. Ranked adopt / adapt / reject table
 
-Ranked by value to machin-ocean divided by cost. "Smallest spike" is the least work that would tell us whether the idea is worth keeping.
+Ranked by value to machin-ocean per unit of effort. The "smallest spike" is the least work that would show whether the idea works here.
 
-| Rank | Idea (AnyWater source) | Decision | Smallest spike |
-| --- | --- | --- | --- |
-| 1 | Named sea-state profiles (`profiles.json`) | **Adopt** (concept only; names and keys are ours) | Three presets in `main.src` (for example Calm, Sea, Gale) that set `wind`, `heading` and `fetch` through the existing `spectrum(...)` arguments. One key cycles through them. No new shader. |
-| 2 | Underwater Snell's-window view (`Dive.html`, `REFERENCES.md`) | **Adapt**, after rank 1 | One fullscreen pass under the waterline: mask the sky to the 48.6° critical-angle cone, and apply a per-channel tint to the rest. Camera is a plain orbit camera placed below the mean surface. No caustics, no entry blur. |
-| 3 | Buoyant camera with height probes (`interactions/`, `shot/`) | **Adapt** | Four probes on the orbit-camera footprint, sampling the CPU-side height. Heave, pitch and roll follow a critically damped spring toward the probe result. Toggle with one key. No hull integration. |
-| 4 | Verification by numeric transfer and projection checks (`verification/*.json`, `dive/surface_check.py`) | **Adapt** | One numeric check in the existing `test.sh` style: evaluate the spectrum at fixed points and compare against a stored tolerance. Do not add a new test runner. |
-| 5 | Analytic far-field fallback (35 analytic waves) | **Adapt**, later | A short sum of sine waves used beyond a set distance, or when the FFT path is off. Checked against one screenshot pair. Only after rank 2 shows we need a far field. |
-| 6 | Ballistic spray and foam seeding (`interactions/physics.mjs`, `dive/`) | **Adapt**, later | Droplets launched where the surface slope and height pass a threshold, with gravity and drag, and the result drawn as points. One-way only, as they do. Larger than the others; defer. |
-| 7 | Four FFT cascades | **Reject for now** | Our three cascades cover the scales we render. Add a fourth only if rank 5 shows a visible gap. |
-| 8 | Full hull integration (175 columns, pressure damping) | **Reject** | Far more physics than the camera needs. Rank 3 captures the useful part. |
-| 9 | Recorded wave and spray replay (about 1 GB of baked fields) | **Reject** | Large binary data with unclear reuse rights, and it bypasses the GPU path we are building. |
-| 10 | Blender, Unreal and film pipelines, orca model, title cards | **Reject** | Different platforms and assets. Not relevant to a Linux `machin` binary. |
-| 11 | Wall-strike and seawall coupling (`Breakwater`) | **Reject for now** | Needs a wall and boat model we do not have. Revisit with spray. |
+| Rank | Idea (AnyWater topic) | Decision | Why | Smallest spike |
+| --- | --- | --- | --- | --- |
+| 1 | Named sea-state presets (sea-state profiles) | **Adopt** | Cheap, reuses existing `--wind` and `--fetch` flags, and gives users a stable vocabulary. | Add a `--sea harbor\|windsea\|squall` flag that sets wind speed, fetch and a swell scalar in one table. Keep explicit `--wind` and `--fetch` overriding the preset. Render `--shot` for each preset and confirm the three images differ. |
+| 2 | Structure-based shot verification (verification) | **Adopt** | Gives a regression gate that tolerates renderer noise. Pixel-equality would be brittle for a real-time ocean. | Commit one reference `--shot` PNG and a small checker that computes blurred-layout correlation against it, with a stated threshold. Run it from `test.sh`. |
+| 3 | Cascade fallback: fourth fine band, far-field analytic waves (four cascades + analytic fallback) | **Adapt** | The fine band and far-field fallback fix aliasing and shimmer at range. We have three cascades, so we would add the fallback first, not a fourth FFT pass. | Blend the outermost cascade to a fixed analytic sum of a few sines beyond a set distance. Measure shimmer by comparing two frames at distance. Do not add a cascade yet. |
+| 4 | Buoyant camera (buoyant camera) | **Adapt** | Makes the orbit camera feel like it sits on water. Our camera is free, so the change is a mode, not a rewrite. | Add a heave-only camera mode: sample surface height at one point under the camera, low-pass it, and offset the camera by that value. Keep pitch and roll for a later spike. |
+| 5 | Whitecap and spray from breaking crests (whitecap/spray) | **Adapt** | Visually high-value. Our open-water look lacks it. Spray is the upstream feature we have not ported. | Spawn droplets where the surface slope exceeds a threshold, with simple drag and gravity. Cap the count and expire droplets after a fixed lifetime. No foam trails in the first spike. |
+| 6 | Surface crossing and dive (surface crossing/dive) | **Adapt, later** | Needs an underwater view path we do not have. | Only a test: compare camera height with surface height at the camera's position, and log the sign change. No underwater rendering yet. |
+| 7 | Full hull with distributed buoyancy and one-way wall coupling | **Reject for now** | Needs a physics model far beyond a spike. The buoyant-camera spike covers the need. | None. Revisit only if we add boats. |
+| 8 | Caustics and refraction-projected light | **Reject for now** | Costly, and needs a separate light pass. Not on our path. | None. |
+| 9 | Multi-renderer pipeline (Blender, Unreal, film packaging, MDD caches) | **Reject** | Tied to their tools and assets. Out of scope for a single native binary. | None. |
+| 10 | Vendored Ultra Water shader and reused third-party shaders | **Reject** | Copying shader code is outside a clean-room study, and the licence picture is unclear (section 4). | None. We keep working from the upstream directed-ocean shaders we already use, under their MIT terms. |
 
-## 3. Recommended first spike
+## 3. Recommended first spike (one only)
 
-**Named sea-state profiles (rank 1), scoped to one commit:**
+**Named sea-state presets behind a single `--sea` flag, checked by a structure-based shot comparison.**
 
-- In `src/main.src`, add a small table of three named presets with `wind`, `heading` and `fetch` values chosen by us (not copied from `profiles.json`).
-- Add one key to cycle them. Each change calls the existing `spectrum(...)` path with the preset values.
-- Acceptance: `./machin-ocean --shot` renders, `./test.sh` still passes, and each preset produces a visibly different sea in a saved screenshot pair.
-- Out of scope: caustics, underwater camera, buoyancy, spray, any shader change.
+Scope, kept tight:
 
-This is the smallest step, it reuses inputs we already have, and it gives the next spikes (rank 2 and 3) a shared way to set the scene.
+1. Add `--sea harbor|windsea|squall` in the CLI. Use a small table in one source file to set the wind speed, fetch and swell scalar that already feed the spectrum. Explicit `--wind` and `--fetch` still override the preset.
+2. Render `--shot` once per preset at a fixed time and size. Confirm the three images are distinct and that each matches its preset's expected look by eye, and write the three values in the source comment.
+3. Keep the preset values our own. Do not reuse AnyWater's preset values. Their names are generic, and the numbers are theirs to tune.
+
+Out of scope for this spike: any change to the spectrum code, the cascades, the camera, spray, or a verification checker. Those are later spikes that depend on this one.
+
+Success test: `./machin-ocean --sea windsea --shot a.png` and the other two presets produce three visibly different images, and explicit `--wind` overrides the preset. Nothing else in the render path changes.
 
 ## 4. Licence note
 
-- **AnyWater has no top-level LICENSE.** The GitHub API reports no licence for the repository. Under default copyright, the code, shaders, models, films and recorded data are all rights-reserved. We may study them, which this report does, but we must not copy, vendor or adapt them without written permission from the author.
-- **`NOTICES.md` lists third-party material with its own terms.** These are separate from the project's status and do not give us rights to the project's own work. Examples: a vendored `sea.js` snapshot with an MIT notice for the upstream Ultra Water and Hash without Sine work; Three.js r180 (MIT); CC0 field recordings and an orca model; reference footage from Pexels, used only as a comparison.
-- **Ideas are not licensed material.** The physics we rely on (Snell's law, total internal reflection, the critical angle, GPU caustic projection, JONSWAP-type spectra) comes from public literature. Implementing it ourselves from those sources is fine.
-- **Our own licence.** machin-ocean is MIT-licensed and is itself a port of directed-ocean. That port is separate from AnyWater and creates no rights in AnyWater's code.
-- **Rule for this work.** Each spike must be written from the physics description and from our own `src/` code. Do not open AnyWater's shader or script files to copy structure, names or constants. If a spike needs their exact values, stop and ask the maintainer first.
+- **AnyWater has no top-level LICENSE file.** The repository's licence field is empty on GitHub, and the file tree has no LICENSE. Under default copyright law, the author keeps all rights. This report does not treat any AnyWater material as open-licensed.
+- **Third-party material inside AnyWater is separately licensed.** Its NOTICES file names an MIT-licensed shader lineage (Ultra Water; Hash without Sine), an embedded Three.js r180 under MIT, and a set of assets that are not distributed. Those third-party licences apply to that material only. They do not cover AnyWater's own code, which has no licence.
+- **We did not copy anything.** We read the README, documentation, profile file and selected source headers through the GitHub API. We wrote this report and the spike plan from our own notes. We did not copy code, shaders, textures, audio, recordings, the orca model, the preset values or any data file.
+- **machin-ocean is MIT** (see [LICENSE](../LICENSE)). The upstream directed-ocean code we port is also MIT. Nothing in this report changes that.
+- **Ideas are not licensed.** Concepts such as named presets, structure-based image checks and a heave-only buoyant camera are general techniques. The restrictions above apply to AnyWater's expression of them, not to the ideas.
+- **Before any spike that goes beyond these ideas,** re-check this note. In particular, a spike that copies a specific AnyWater file, value set or shader would need a licence answer first.
 
-This note is a project-level reading of the public files, not legal advice. The maintainer should confirm it before any code from AnyWater is ever reused.
+## 5. Notes for reviewers
+
+- The analysis of AnyWater is from the default branch as of 2026-12-17. Upstream may change.
+- Repo-side assumptions come from machin-ocean's README and its CLI definition in `src/main.src`. Each spike must confirm its assumptions against the code before it is built.
+- This PR adds this report only. It changes no source code, build file or other document.
