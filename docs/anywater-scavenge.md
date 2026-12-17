@@ -15,7 +15,7 @@ AnyWater is a set of wave studies that render one shared ocean in Three.js, Blen
 - **Buoyant camera.** The camera does not float on a single height sample. The shot uses a hull-like rig: a set of sample points across the hull reads the surface height, and a small generalised-coordinate model (heave, pitch, roll) with damping integrates the resulting buoyancy force. The live browser camera uses a smaller probe set. A separate 2D interaction prototype does the same thing for a workboat, with one-way coupling from the surface to the hull.
 - **Surface crossing and dive.** The camera's depth is computed against the displaced surface (not the mean level). The shot has one defined crossing point, and the depth track is logged per frame and checked for a single sign change. Underwater, the view uses refraction-based sky windows and a projected light field. The dive is a deliberate cut between two simulations, not a seamless transition.
 - **Verification.** The project does not rely on eyeballing alone. It has:
-  - a height-transfer check that compares sampled surface heights between renderers (reported max error about 1.4 cm, RMS about 1 cm);
+  - a height-transfer check that compares sampled surface heights between renderers (`verification/surface.json` reports a max error of 1.4–1.8 cm and an RMS of 0.8–1.0 cm across three channels);
   - a camera check that projects known points and compares them with logged projections (max error about 0.001 px over 40,917 samples);
   - fixed reference crops of the surface, scored with structure-based metrics (blurred-layout correlation, local contrast, detail ratio, and a "foam relief" ratio on bright ridges) instead of pixel-identical comparison;
   - a rule that a camera or sea-state change needs a control render beside the new one before review.
@@ -57,13 +57,30 @@ Success test: `./machin-ocean --sea windsea --shot a.png` and the other two pres
 ## 4. Licence note
 
 - **AnyWater has no top-level LICENSE file.** The repository's licence field is empty on GitHub, and the file tree has no LICENSE. Under default copyright law, the author keeps all rights. This report does not treat any AnyWater material as open-licensed.
-- **Third-party material inside AnyWater is separately licensed.** Its NOTICES file names an MIT-licensed shader lineage (Ultra Water; Hash without Sine), an embedded Three.js r180 under MIT, and a set of assets that are not distributed. Those third-party licences apply to that material only. They do not cover AnyWater's own code, which has no licence.
+- **Third-party material inside AnyWater is separately licensed.** Its NOTICES file names a shader lineage from Ultra Water (an MIT notice is embedded in the pages) and Hash without Sine by Dave Hoskins, an embedded Three.js r180 under MIT, and a set of assets that are not distributed. We have not verified the licence terms of the Hash without Sine code. Those third-party licences apply to that material only. They do not cover AnyWater's own code, which has no licence.
 - **We did not copy anything.** We read the README, documentation, profile file and selected source headers through the GitHub API. We wrote this report and the spike plan from our own notes. We did not copy code, shaders, textures, audio, recordings, the orca model, the preset values or any data file.
 - **machin-ocean is MIT** (see [LICENSE](../LICENSE)). The upstream directed-ocean code we port is also MIT. Nothing in this report changes that.
 - **Ideas are not licensed.** Concepts such as named presets, structure-based image checks and a heave-only buoyant camera are general techniques. The restrictions above apply to AnyWater's expression of them, not to the ideas.
 - **Before any spike that goes beyond these ideas,** re-check this note. In particular, a spike that copies a specific AnyWater file, value set or shader would need a licence answer first.
 
-## 5. Notes for reviewers
+## 5. Sources consulted
+
+Read through the GitHub API at the commit above. Recorded by file path and purpose only. No content is reproduced.
+
+- `README.md`: project scope, the three renderers, the live-ocean cascade and fallback description, verification overview.
+- `profiles.json`: the three named sea-state presets and their scalar fields (names and fields only).
+- `REFERENCES.md`, `dive/README.md`, `interactions/README.md`: optics, dive and prototype descriptions, and the verification procedure.
+- `NOTICES.md`: third-party attributions and asset provenance.
+- `verification/surface.json`, `verification/camera.json`: reported verification figures.
+- `verification/crests/README.md`, `dive/surface_check.py`: the reference-crop and structure-metric approach.
+- `interactions/physics.mjs`: the description of the hull, the wall and the spray and foam model.
+- `shot/ride.py`: the buoyancy model description.
+- `web/vendor/sea.js`, `web/fft.js`, `web/crests.js`: the cascade and sea-model descriptions. Read for structure only.
+- `film/encounter/whitewater.js`: the breaker and bubble packet description.
+
+Repo-side: machin-ocean `README.md`, `LICENSE`, and the CLI definition in `src/main.src`.
+
+## 6. Notes for reviewers
 
 - The analysis of AnyWater is from the default branch as of 2026-12-17. Upstream may change.
 - Repo-side assumptions come from machin-ocean's README and its CLI definition in `src/main.src`. Each spike must confirm its assumptions against the code before it is built.
