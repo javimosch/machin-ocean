@@ -13,6 +13,8 @@ Games** ([try the original](https://directedgames.com/packages/directed-ocean/))
 unofficial port under the MIT licence; upstream's water shaders are used unchanged.
 
 **Status: spike.** Open water only: three wave cascades (384 m, 72 m, 13.5 m), persistent foam, orbit camera.
+
+**Not an agent CLI.** This is an interactive demo: it opens a window, and `--shot FILE.png` renders one picture and exits. It has no `guide`, `help-json` or typed errors, so it is outside the [agent-first CLI specs](https://cli-specs.intrane.fr/) that the other machin tools follow (checked 2026-12-19).
 Upstream's buoy, barge, spray, island and WebGPU path are not ported.
 
 ## Run
