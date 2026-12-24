@@ -1,0 +1,314 @@
+// ocean-bake: water as data for an engine that does not run our shaders. No window, no GPU.
+// One square patch of waves that tiles in space and loops in time, as a sheet of frames:
+//   normals.png  R = normal x, G = normal z, B = normal up (each 0..1 for -1..1), A = height (0..1 for
+//                -height_m..height_m). Frame i is at column i % columns, row i / columns, time i * period_s / frames.
+// The spectrum is this repo's (JONSWAP with Mitsuyasu spreading); wave speeds are rounded so that every wave
+// completes a whole number of cycles in the period.
+
+func TOOL() (s) { s = "ocean-bake" }
+
+func VERSION() (s) { s = "0.1.0" }
+
+// in place radix-2 inverse FFT of n complex values (f32 pairs) starting at p, stride values apart
+func ifft(p, n, stride) {
+    j := 0
+    i := 1
+    while i < n {
+        bit := n / 2
+        while j >= bit {
+            j = j - bit
+            bit = bit / 2
+        }
+        j = j + bit
+        if i < j {
+            a := i * stride * 8
+            b := j * stride * 8
+            re := peek_f32(p, a)
+            im := peek_f32(p, a + 4)
+            poke_f32(p, a, peek_f32(p, b))
+            poke_f32(p, a + 4, peek_f32(p, b + 4))
+            poke_f32(p, b, re)
+            poke_f32(p, b + 4, im)
+        }
+        i = i + 1
+    }
+    len_ := 2
+    while len_ <= n {
+        ang := TAU / float(len_)
+        wr := cos(ang)
+        wi := sin(ang)
+        s := 0
+        while s < n {
+            cr := 1.0
+            ci := 0.0
+            k := 0
+            while k < len_ / 2 {
+                a := (s + k) * stride * 8
+                b := (s + k + len_ / 2) * stride * 8
+                xr := peek_f32(p, b)
+                xi := peek_f32(p, b + 4)
+                tr := xr * cr - xi * ci
+                ti := xr * ci + xi * cr
+                ur := peek_f32(p, a)
+                ui := peek_f32(p, a + 4)
+                poke_f32(p, a, ur + tr)
+                poke_f32(p, a + 4, ui + ti)
+                poke_f32(p, b, ur - tr)
+                poke_f32(p, b + 4, ui - ti)
+                nr := cr * wr - ci * wi
+                ci = cr * wi + ci * wr
+                cr = nr
+                k = k + 1
+            }
+            s = s + len_
+        }
+        len_ = len_ * 2
+    }
+}
+
+func ifft2(p, n) {
+    i := 0
+    while i < n {
+        ifft(p + i * n * 8, n, 1)
+        i = i + 1
+    }
+    i = 0
+    while i < n {
+        ifft(p + i * 8, n, n)
+        i = i + 1
+    }
+}
+
+type Sea struct {
+    n int
+    size float
+    // per wave: h0(k) re, im, h0(-k) re, im (f32), and its cycles per period
+    h0 int
+    cycles int
+}
+
+func sea(n, size, speed, heading, fetch_km, seed, period, gain) (s) {
+    s = Sea{n, size, alloc(n * n * 16), alloc(n * n * 4)}
+    rnd := seed * 7919 + 2458103410
+    g := alloc(n * n * 8)
+    i := 0
+    while i < n * n {
+        rnd = (1664525 * rnd + 1013904223) & 4294967295
+        radius := sqrt(-2.0 * log((float(rnd) + 0.5) / 4294967296.0))
+        rnd = (1664525 * rnd + 1013904223) & 4294967295
+        phase := TAU * ((float(rnd) + 0.5) / 4294967296.0)
+        poke_f32(g, i * 8, radius * cos(phase))
+        poke_f32(g, i * 8 + 4, radius * sin(phase))
+        i = i + 1
+    }
+    wind := speed
+    if wind < 0.1 { wind = 0.1 }
+    dim_fetch := GRAVITY * fetch_km * 1000.0 / (wind * wind)
+    m := 22.0 * pow(dim_fetch, -1.0 / 3.0)
+    if m < 0.855 { m = 0.855 }
+    peak := m * GRAVITY / wind
+    alpha := 0.076 * pow(dim_fetch, -0.22)
+    angle := heading * PI / 180.0
+    east := sin(angle)
+    south := 0.0 - cos(angle)
+    dk := TAU / size
+    z := 0
+    while z < n {
+        x := 0
+        while x < n {
+            sx := x
+            if x >= n / 2 { sx = x - n }
+            sz := z
+            if z >= n / 2 { sz = z - n }
+            kx := float(sx) * dk
+            kz := float(sz) * dk
+            k := sqrt(kx * kx + kz * kz)
+            index := z * n + x
+            mirror := ((n - z) % n) * n + (n - x) % n
+            // gravity and, for ripples of a few centimetres, surface tension
+            omega := sqrt(GRAVITY * k * (1.0 + (k / 370.0) * (k / 370.0)))
+            poke_i32(s.cycles, index * 4, int(omega * period / TAU + 0.5))
+            if speed > 0.0 && k > 0.0 && x != n / 2 && z != n / 2 && k < float(n) * dk / 2.0 {
+                ratio := omega / peak
+                sigma := 0.09
+                if ratio < 1.0 { sigma = 0.07 }
+                d := (ratio - 1.0) / sigma
+                energy_f := alpha * GRAVITY * GRAVITY / pow(omega, 5.0) * exp(-1.25 / pow(ratio, 4.0)) * pow(3.3, exp(-0.5 * d * d))
+                half := (1.0 + (kx * east + kz * south) / k) / 2.0
+                if half < 0.0 { half = 0.0 }
+                if half > 1.0 { half = 1.0 }
+                sp := spreading_exponent(ratio)
+                spread := spreading_norm(sp) * pow(half, sp) * (0.126 + 0.874 * half)
+                amp := sqrt(0.5) * sqrt(energy_f * spread * omega / (2.0 * k * k) * dk * dk) * gain
+                re := peek_f32(g, index * 8) * amp
+                im := peek_f32(g, index * 8 + 4) * amp
+                poke_f32(s.h0, index * 16, re)
+                poke_f32(s.h0, index * 16 + 4, im)
+                poke_f32(s.h0, mirror * 16 + 8, re)
+                poke_f32(s.h0, mirror * 16 + 12, im)
+            }
+            x = x + 1
+        }
+        z = z + 1
+    }
+    free(g)
+}
+
+// frame f of `frames`: heights and slopes into out (n*n*3 f32: h, dh/dx, dh/dz). Height and the x slope are real
+// fields, so one transform carries both.
+func frame(s, f, frames, out, done) {
+    n := s.n
+    a := alloc(n * n * 8)
+    b := alloc(n * n * 8)
+    dk := TAU / s.size
+    z := 0
+    while z < n {
+        x := 0
+        while x < n {
+            i := z * n + x
+            sx := x
+            if x >= n / 2 { sx = x - n }
+            sz := z
+            if z >= n / 2 { sz = z - n }
+            ph := TAU * float((peek_i32(s.cycles, i * 4) * f) % frames) / float(frames)
+            c := cos(ph)
+            q := sin(ph)
+            r1 := peek_f32(s.h0, i * 16)
+            i1 := peek_f32(s.h0, i * 16 + 4)
+            r2 := peek_f32(s.h0, i * 16 + 8)
+            i2 := peek_f32(s.h0, i * 16 + 12)
+            // h0(k) e^{-iwt} + conj(h0(-k)) e^{iwt}: waves travel the way k points
+            hr := r1 * c + i1 * q + r2 * c + i2 * q
+            hi := i1 * c - r1 * q - i2 * c + r2 * q
+            kx := float(sx) * dk
+            kz := float(sz) * dk
+            // H + i * (i kx H) = H (1 - kx)
+            poke_f32(a, i * 8, hr * (1.0 - kx))
+            poke_f32(a, i * 8 + 4, hi * (1.0 - kx))
+            poke_f32(b, i * 8, 0.0 - kz * hi)
+            poke_f32(b, i * 8 + 4, kz * hr)
+            x = x + 1
+        }
+        z = z + 1
+    }
+    ifft2(a, n)
+    ifft2(b, n)
+    i := 0
+    while i < n * n {
+        poke_f32(out, i * 12, peek_f32(a, i * 8))
+        poke_f32(out, i * 12 + 4, peek_f32(a, i * 8 + 4))
+        poke_f32(out, i * 12 + 8, peek_f32(b, i * 8))
+        i = i + 1
+    }
+    free(a)
+    free(b)
+    done <- 1
+}
+
+func guide() (t) {
+    t = []string{}
+    t = append(t, "ocean-bake loop --out DIR [--wind 4] [--heading 90] [--size 8] [--fetch 0.2] [--res 256] [--frames 32] [--period 4] [--gain 1] [--seed 1]")
+    t = append(t, "ocean-bake guide | help-json | version")
+    t = append(t, "")
+    t = append(t, "Writes DIR/normals.png and DIR/water.json: a patch size x size metres that tiles and loops after period seconds.")
+    t = append(t, "normals.png is a sheet of frames: R = normal x, G = normal z, B = normal up (0..1 for -1..1), A = height (0..1 for")
+    t = append(t, "-height_m..height_m). Sample frame int(t / period_s * frames) % frames with uv = fract(worldXZ / size_m), and")
+    t = append(t, "blend two frames for smooth motion. wind m/s, heading degrees (the way the waves go), fetch km (open water upwind:")
+    t = append(t, "0.05 a pond, 500 open sea), gain scales the heights. The same arguments give the same bytes.")
+    t = append(t, "Exit codes: 80 usage, 85 bad value, 91 cannot write.")
+}
+
+func main() {
+    a := args()
+    verb := ""
+    if len(a) > 1 { verb = a[1] }
+    if verb == "version" || verb == "--version" {
+        println("{\"ok\":true,\"version\":" + json(VERSION()) + "}")
+        return
+    }
+    if verb == "guide" || verb == "--help" || verb == "" {
+        for _, l := range guide() { println(l) }
+        return
+    }
+    if verb == "help-json" {
+        println("{\"ok\":true,\"tool\":\"ocean-bake\",\"version\":" + json(VERSION()) + ",\"commands\":[{\"name\":\"loop\",\"flags\":[\"--out\",\"--wind\",\"--heading\",\"--size\",\"--fetch\",\"--res\",\"--frames\",\"--period\",\"--gain\",\"--seed\"]},{\"name\":\"guide\"},{\"name\":\"help-json\"},{\"name\":\"version\"}],\"exit_codes\":{\"80\":\"usage\",\"85\":\"bad_value\",\"91\":\"cannot_write\"}}")
+        return
+    }
+    if verb != "loop" { die(80, "unknown command " + verb) }
+    check_flags(a, 2, []string{"out", "wind", "heading", "size", "fetch", "res", "frames", "period", "gain", "seed"})
+    out := opt(a, "out", "")
+    if out == "" { die(80, "loop needs --out DIR") }
+    wind := num(a, "wind", 4.0, 0.0, 40.0)
+    heading := num(a, "heading", 90.0, 0.0, 360.0)
+    size := num(a, "size", 8.0, 0.5, 2000.0)
+    fetch := num(a, "fetch", 0.2, 0.01, 2000.0)
+    res := int(num(a, "res", 256.0, 32.0, 512.0))
+    if (res & (res - 1)) != 0 { die(85, "--res must be a power of two, got " + str(res)) }
+    frames := int(num(a, "frames", 32.0, 1.0, 64.0))
+    period := num(a, "period", 4.0, 0.5, 60.0)
+    gain := num(a, "gain", 1.0, 0.0, 100.0)
+    seed := int(num(a, "seed", 1.0, 0.0, 1000000.0))
+    cols := 1
+    while cols * cols < frames { cols = cols + 1 }
+    rows := (frames + cols - 1) / cols
+    if cols * res > 8192 { die(85, "the sheet would be " + str(cols * res) + " px wide: lower --res or --frames") }
+    make_dir(out)
+    s := sea(res, size, wind, heading, fetch, seed, period, gain)
+    fields := []int{}
+    done := make(chan int)
+    f := 0
+    while f < frames {
+        fields = append(fields, alloc(res * res * 12))
+        f = f + 1
+    }
+    f = 0
+    while f < frames {
+        k := 0
+        while k < 8 && f + k < frames {
+            go frame(s, f + k, frames, fields[f + k], done)
+            k = k + 1
+        }
+        got := 0
+        while got < k { got = got + <-done }
+        f = f + k
+    }
+    top := 0.000001
+    f = 0
+    while f < frames {
+        i := 0
+        while i < res * res {
+            h := peek_f32(fields[f], i * 12)
+            if h < 0.0 { h = 0.0 - h }
+            if h > top { top = h }
+            i = i + 1
+        }
+        f = f + 1
+    }
+    w := cols * res
+    ht := rows * res
+    pix := alloc(w * ht * 4)
+    slope := 0.0
+    f = 0
+    while f < frames {
+        i := 0
+        while i < res * res {
+            h := peek_f32(fields[f], i * 12)
+            dx := peek_f32(fields[f], i * 12 + 4)
+            dz := peek_f32(fields[f], i * 12 + 8)
+            nl := sqrt(dx * dx + dz * dz + 1.0)
+            slope = slope + dx * dx + dz * dz
+            o := ((f / cols * res + i / res) * w + (f % cols) * res + i % res) * 4
+            poke_u8(pix, o, byte_of(0.5 - 0.5 * dx / nl))
+            poke_u8(pix, o + 1, byte_of(0.5 - 0.5 * dz / nl))
+            poke_u8(pix, o + 2, byte_of(0.5 + 0.5 / nl))
+            poke_u8(pix, o + 3, byte_of(0.5 + 0.5 * h / top))
+            i = i + 1
+        }
+        f = f + 1
+    }
+    slope = sqrt(slope / float(frames * res * res))
+    write_png(out + "/normals.png", pix, w, ht)
+    meta := "{\"format\":\"ocean-loop-1\",\"image\":\"normals.png\",\"columns\":" + str(cols) + ",\"rows\":" + str(rows) + ",\"frames\":" + str(frames) + ",\"frame_px\":" + str(res) + ",\"period_s\":" + str(period) + ",\"size_m\":" + str(size) + ",\"height_m\":" + str(top) + ",\"slope_rms\":" + str(slope) + ",\"channels\":{\"r\":\"nx\",\"g\":\"nz\",\"b\":\"up\",\"a\":\"height\"},\"wind\":" + str(wind) + ",\"heading\":" + str(heading) + "}"
+    if write_file_bytes(out + "/water.json", bytes(meta + "\n")) < 0 { die(91, "cannot write water.json") }
+    println("{\"ok\":true,\"data\":{\"dir\":" + json(out) + ",\"files\":[\"normals.png\",\"water.json\"],\"height_m\":" + str(top) + ",\"slope_rms\":" + str(slope) + "}}")
+}

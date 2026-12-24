@@ -41,3 +41,15 @@ Upstream reference commit: `d667dafa296478fa00912642ff32e2e1ddb115b9`.
 ## Later
 Feeding it wind, sun and depth from a point on a planet, for
 [worldsmith-machin](https://github.com/javimosch/worldsmith-machin). Upstream's shader has no sun input yet.
+
+## Bake for other engines
+
+`ocean-bake` writes water as data for an engine that does not run these shaders: no window, no GPU, machin and zlib only.
+Unlike the demo it is an agent CLI (`guide`, `help-json`, typed errors).
+
+```sh
+./bake/build.sh && ./bake/test.sh
+./ocean-bake loop --out pond --wind 3 --size 6 --fetch 0.1   # normals.png (a sheet of frames) + water.json
+```
+
+The patch tiles in space and loops in time. It uses this repo's wave spectrum on one patch; there is no foam.

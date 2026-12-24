@@ -3,3 +3,4 @@ build/
 machin-ocean
 *.png
 !docs/*.png
+ocean-bake

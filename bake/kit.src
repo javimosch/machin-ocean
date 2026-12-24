@@ -1,0 +1,108 @@
+// The parts every bake shares: flags, JSON answers and typed errors (cli-output-spec), and an RGBA PNG writer.
+
+func err_type(code) (t) {
+    t = "usage"
+    if code == 85 { t = "bad_value" }
+    if code == 91 { t = "cannot_write" }
+    if code == 92 { t = "not_found" }
+}
+
+func die(code, msg) {
+    println("{\"ok\":false,\"error\":{\"code\":" + str(code) + ",\"type\":" + json(err_type(code)) + ",\"message\":" + json(msg) + ",\"recoverable\":false,\"suggestions\":[" + json(TOOL() + " guide") + "]}}")
+    exit(code)
+}
+
+// the value after --name, or d
+func opt(a, name, d) (v) {
+    v = d
+    i := 1
+    while i < len(a) - 1 {
+        if a[i] == "--" + name { v = a[i + 1] }
+        i = i + 1
+    }
+}
+
+// every --flag must be known and have a value
+func check_flags(a, from, known) {
+    i := from
+    while i < len(a) {
+        ok := false
+        for _, k := range known { if a[i] == "--" + k { ok = true } }
+        if !ok { die(80, "unknown argument " + a[i]) }
+        if i + 1 >= len(a) { die(80, a[i] + " needs a value") }
+        i = i + 2
+    }
+}
+
+func num(a, name, d, lo, hi) (v) {
+    s := opt(a, name, "")
+    v = d
+    if s == "" { return }
+    v = parse_float(s)
+    if (v == 0.0 && s != "0" && s != "0.0") || v < lo || v > hi {
+        die(85, "--" + name + " must be a number from " + str(lo) + " to " + str(hi) + ", got " + s)
+    }
+}
+
+func put32(p, at, v) {
+    poke_u8(p, at, (v / 16777216) % 256)
+    poke_u8(p, at + 1, (v / 65536) % 256)
+    poke_u8(p, at + 2, (v / 256) % 256)
+    poke_u8(p, at + 3, v % 256)
+}
+
+func be_bytes(v) (b) {
+    p := alloc(4)
+    put32(p, 0, v)
+    b = ptr_bytes(p, 4)
+    free(p)
+}
+
+func chunk(tag, data) (c) {
+    body := bytes_concat(bytes(tag), data)
+    c = bytes_concat(bytes_concat(be_bytes(len(data)), body), be_bytes(crc32(body)))
+}
+
+// rgba: w*h*4 bytes, top row first
+func write_png(path, rgba, w, h) {
+    stride := w * 4 + 1
+    p := alloc(stride * h)
+    y := 0
+    while y < h {
+        poke_u8(p, y * stride, 0)
+        poke_bytes(p, y * stride + 1, ptr_bytes(rgba + y * w * 4, w * 4))
+        y = y + 1
+    }
+    hd := alloc(13)
+    put32(hd, 0, w)
+    put32(hd, 4, h)
+    poke_u8(hd, 8, 8)
+    poke_u8(hd, 9, 6)
+    poke_u8(hd, 10, 0)
+    poke_u8(hd, 11, 0)
+    poke_u8(hd, 12, 0)
+    out := bytes_concat(from_hex("89504e470d0a1a0a"), chunk("IHDR", ptr_bytes(hd, 13)))
+    out = bytes_concat(out, chunk("IDAT", zlib_compress(ptr_bytes(p, stride * h), 6)))
+    out = bytes_concat(out, chunk("IEND", bytes("")))
+    free(p)
+    free(hd)
+    if write_file_bytes(path, out) < 0 { die(91, "cannot write " + path) }
+}
+
+func byte_of(x) (b) {
+    b = int(x * 255.0 + 0.5)
+    if b < 0 { b = 0 }
+    if b > 255 { b = 255 }
+}
+
+// dir and the folders above it
+func make_dir(dir) {
+    i := 1
+    while i <= len(dir) {
+        if i == len(dir) || dir[i:i + 1] == "/" {
+            part := dir[0:i]
+            if !is_dir(part) && mkdir(part) != 0 { die(91, "cannot make " + part) }
+        }
+        i = i + 1
+    }
+}
