@@ -56,6 +56,8 @@ Success test: `./machin-ocean --sea windsea --shot a.png` and the other two pres
 
 ## 4. Licence note
 
+**Update, 2026-12-29:** AnyWater now has a top-level MIT licence (seen at commit `071bc0677d5ba1b7ea256d70b07f2433492bf678`, dated 2026-12-21). Its own code and documentation may be reused with the copyright and permission notice kept. Third-party code, models, recordings and logos there keep their own terms. The points below describe the commit studied, which is older. Nothing was copied either way.
+
 - **AnyWater has no top-level LICENSE file.** The repository's licence field is empty on GitHub, and the file tree has no LICENSE. Under default copyright law, the author keeps all rights. This report does not treat any AnyWater material as open-licensed.
 - **Third-party material inside AnyWater is separately licensed.** Its NOTICES file names a shader lineage from Ultra Water (an MIT notice is embedded in the pages) and Hash without Sine by Dave Hoskins, an embedded Three.js r180 under MIT, and a set of assets that are not distributed. We have not verified the licence terms of the Hash without Sine code. Those third-party licences apply to that material only. They do not cover AnyWater's own code, which has no licence.
 - **We did not copy anything.** We read the README, documentation, profile file and selected source headers through the GitHub API. We wrote this report and the spike plan from our own notes. We did not copy code, shaders, textures, audio, recordings, the orca model, the preset values or any data file.
